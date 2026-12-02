@@ -1,4 +1,5 @@
 # Project rules
+- Imported SGT COMBO handicaps are seeded through the existing admin management function into both custom and starting fields; normal recalculation remains authoritative afterward so imports are not permanent overrides.
 - Customer review visibility uses the membership-verification predicate so completed approvals disappear immediately without deleting the stored decision.
 - Complimentary assignment uses an authenticated admin-only function and existing custom billing; reject existing subscriptions/checkouts rather than silently retaining charges, block self-service checkout for custom billing, and protect profile tier/billing writes from non-admins.
 - Bay shutdown uses one serialized, bounded operation with live booking rechecks; simulator executables are tree-killed separately from window-title detection. Independent visible-window and named-process verification of the simulator executables only (other leftover apps never fail a shutdown or block a changeover) determines closure, not kill-command exit codes; failed/missing verification stays unknown, and Health Check separates unknown shutdowns from confirmed remaining processes.

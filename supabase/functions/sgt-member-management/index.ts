@@ -1,6 +1,6 @@
-import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { createClient } from "npm:@supabase/supabase-js@2";
 import { createSgtApiKey, getSgtConfig, recordSgtStatus } from "../_shared/sgt-config.ts";
+import { startingHandicapFields } from "./combo-handicap.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -97,7 +97,7 @@ async function sgtRequest(
   }
 }
 
-serve(async (req) => {
+Deno.serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
@@ -158,6 +158,35 @@ serve(async (req) => {
     let result: unknown;
 
     switch (action) {
+      case "import-combo-handicaps": {
+        const tourId = Number(params.tourId);
+        if (!Number.isSafeInteger(tourId) || tourId <= 0) throw new Error("Valid tourId is required");
+        const response = await sgtRequest(clubUrl, `/tours/all-players-list?tourId=${tourId}&forTours=active`);
+        if (!Array.isArray(response)) throw new Error("SGT did not return a player list");
+        const { data: members, error } = await adminClient.from("sgt_tour_members")
+          .select("user_id,user_name").eq("tour_id", tourId);
+        if (error) throw error;
+        const summary = [];
+        for (const member of members ?? []) {
+          const matches = response.filter((row) => row.user_name === member.user_name);
+          const candidates = matches.map((row) => startingHandicapFields(row.combo_hcp, row.SGTcombo_hcp));
+          const first = candidates[0];
+          const fields = first && candidates.every((candidate) => candidate?.custom_hcp === first.custom_hcp) ? first : null;
+          if (!fields) {
+            summary.push({ user_id: member.user_id, user_name: member.user_name, status: "missing COMBO or ambiguous match" });
+            continue;
+          }
+          if (params.apply === true) {
+            const { error: updateError } = await adminClient.from("sgt_tour_members")
+              .update({ ...fields, updated_at: new Date().toISOString() })
+              .eq("tour_id", tourId).eq("user_id", member.user_id);
+            if (updateError) throw updateError;
+          }
+          summary.push({ user_id: member.user_id, user_name: member.user_name, ...fields, status: params.apply === true ? "imported" : "preview" });
+        }
+        result = { success: true, applied: params.apply === true, summary };
+        break;
+      }
       // ---------- SGT connection settings (SGT Manager → Settings) ----------
       case "get-config": {
         const config = await getSgtConfig(true);

@@ -6,6 +6,7 @@ import { format } from "date-fns";
 import { zhCN } from "date-fns/locale";
 import { useTranslation } from "react-i18next";
 import { supabase } from "@/integrations/supabase/client";
+import { getInvokeErrorMessage } from "@/lib/edge-function-error";
 import { useAuth } from "@/hooks/useAuth";
 import { useBooking, PaymentMethod } from "@/hooks/useBooking";
 import { Button } from "@/components/ui/button";
@@ -399,7 +400,7 @@ export default function Booking() {
       });
 
       if (chargeError) {
-        throw new Error(chargeError.message || "Payment failed");
+        throw new Error(await getInvokeErrorMessage(chargeError));
       }
 
       if (chargeResult.error) {

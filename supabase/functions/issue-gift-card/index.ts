@@ -102,7 +102,6 @@ serve(async (req: Request): Promise<Response> => {
           status: "redeemed",
           redeemed_at: new Date().toISOString(),
           redeemed_by_user_id: recipientProfile.user_id,
-          sent_at: new Date().toISOString(),
         })
         .eq("id", card.id);
 
@@ -178,6 +177,8 @@ serve(async (req: Request): Promise<Response> => {
             subject,
             html,
           });
+          // The Resend SDK returns { error } instead of throwing
+          if (r.error) throw new Error(r.error.message || JSON.stringify(r.error));
           console.log(`[issue-gift-card] Recipient email sent:`, r);
           results.push({ to: "recipient", email_id: r.data?.id });
         } catch (e) {
@@ -259,6 +260,8 @@ serve(async (req: Request): Promise<Response> => {
           subject,
           html,
         });
+        // The Resend SDK returns { error } instead of throwing
+        if (r.error) throw new Error(r.error.message || JSON.stringify(r.error));
         console.log(`[issue-gift-card] Sender printable email sent:`, r);
         results.push({ to: "sender_printable", email_id: r.data?.id });
       } catch (e) {
@@ -268,16 +271,20 @@ serve(async (req: Request): Promise<Response> => {
       }
     }
 
+    // A card is only recorded as sent when no email failed.
     // If not auto-applied, mark status as pending (i.e. issued, awaiting redemption)
-    if (!autoApplied) {
+    const emailFailed = results.some((r) => r.error);
+    if (!emailFailed) {
       await supabase
         .from("gift_cards")
-        .update({ status: "pending", sent_at: new Date().toISOString() })
+        .update({ ...(autoApplied ? {} : { status: "pending" }), sent_at: new Date().toISOString() })
         .eq("id", card.id);
+    } else {
+      console.error(`[issue-gift-card] Card ${card.id} not recorded as sent, email failed:`, results);
     }
 
     return new Response(
-      JSON.stringify({ success: true, autoApplied, results }),
+      JSON.stringify({ success: true, autoApplied, emailFailed, results }),
       { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
   } catch (err: any) {

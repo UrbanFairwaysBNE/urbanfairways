@@ -10,6 +10,7 @@ import { useToast } from "@/hooks/use-toast";
 import { TermsContent } from "./TermsContent";
 import { CURRENT_TERMS_VERSION } from "@/lib/terms-version";
 import { useTenant } from "@/config/tenant";
+import { removePushTokenBeforeSignOut } from "@/lib/push-sign-out";
 
 // Routes that must never be blocked (kiosks, embeds, admin tooling, public pages)
 const EXEMPT_PREFIXES = [
@@ -118,7 +119,10 @@ export function TermsGate() {
         <div className="flex gap-2 justify-end">
           <Button
             variant="ghost"
-            onClick={() => supabase.auth.signOut()}
+            onClick={async () => {
+              await removePushTokenBeforeSignOut();
+              await supabase.auth.signOut();
+            }}
             disabled={saving}
           >
             Sign out

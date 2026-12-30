@@ -1,4 +1,5 @@
 import { ReactNode, useState } from "react";
+import { removePushTokenBeforeSignOut } from "@/lib/push-sign-out";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { 
   Calendar, 
@@ -53,6 +54,7 @@ export function AdminLayout({ children }: AdminLayoutProps) {
   const { toast } = useToast();
 
   const handleLogout = async () => {
+    await removePushTokenBeforeSignOut();
     await supabase.auth.signOut();
     toast({
       title: "Signed out",

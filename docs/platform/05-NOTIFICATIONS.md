@@ -61,6 +61,21 @@ imperfect — have fun.
   anchor tags.
 - `push_tokens` + `send-push-notification` handle mobile push (FCM v1 on Android, APNs on
   iOS) via Capacitor (`src/hooks/usePushNotifications.ts`).
+- `send-push-notification` is admin-only (bearer token + `has_role`; 401/403 otherwise). The
+  body is `{ title, body, audience: "everyone" }` or `{ title, body, user_ids: [...] }`,
+  never both; an empty `user_ids` is rejected. It answers
+  `{ success, total, sent, failed, cleaned, failures: [{ platform, reason, count }] }`.
+- A missing or unreadable Apple or Google setting fails only that platform's phones, with a
+  reason naming the setting; the other platform still sends. A saved token is deleted only
+  when Apple answers `Unregistered` (or `BadDeviceToken` from both production and sandbox)
+  or Google answers `UNREGISTERED`. Tokens, keys and access tokens are never logged.
+- `push_tokens` rows are readable and writable only by their own user; `anon` has no access.
+- Admin → Announcements: "Send test to me" alerts only the signed-in admin's phones and
+  creates nothing; "Create & Send" asks for confirmation before alerting everyone; with
+  Active off it saves without sending. Editing, deleting and activating send nothing.
+- On the phone: the iPhone badge is cleared after registration and whenever the app returns
+  to the foreground, and sign-out removes that phone's row first
+  (`src/lib/push-sign-out.ts`, used by all three sign-out paths).
 - Watched-customer alerts notify staff in real time when specific monitored email
   addresses make a booking.
 

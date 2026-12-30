@@ -52,7 +52,7 @@ literal in a component or function.
 `RESEND_API_KEY`, `SITE_URL`, `SYNC_SECRET`, SMS provider credentials
 (`SMS_BROADCAST_USERNAME` / `_PASSWORD`), Cloudflare Stream account id + API token,
 Tuya access id/secret, Tapo email/password, SGT username/password/API key/club URL,
-Apple push (`APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_PRIVATE_KEY`),
+Apple push (`APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_PRIVATE_KEY`, `APNS_BUNDLE_ID`),
 `FIREBASE_SERVICE_ACCOUNT_JSON`, Noke credentials if the venue has a gate.
 
 Admin → **Setup Status** shows which of these are configured and which venue

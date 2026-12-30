@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { PushNotifications } from '@capacitor/push-notifications';
+import { App as CapacitorApp } from '@capacitor/app';
+import type { PluginListenerHandle } from '@capacitor/core';
+import { rememberDevicePushToken } from '@/lib/push-sign-out';
 import { supabase } from '@/integrations/supabase/client';
 
 export const usePushNotifications = () => {
@@ -28,7 +31,7 @@ export const usePushNotifications = () => {
         );
 
       if (error) {
-        console.error('[PUSH] Failed to save push token:', error);
+        console.error('[PUSH] Failed to save push token:', error.code, error.message);
       } else {
         console.log('[PUSH] Push token saved successfully!');
       }
@@ -57,32 +60,53 @@ export const usePushNotifications = () => {
 
   // Initialize push notifications on native platform
   useEffect(() => {
-    const initPushNotifications = async () => {
-      if (!Capacitor.isNativePlatform()) {
-        console.log('[PUSH] Not on native platform, skipping push setup');
-        return;
-      }
+    if (!Capacitor.isNativePlatform()) {
+      console.log('[PUSH] Not on native platform, skipping push setup');
+      return;
+    }
 
+    const isIOS = Capacitor.getPlatform() === 'ios';
+    // Only the listeners this hook adds, so cleanup never removes other code's listeners.
+    const handles: Promise<PluginListenerHandle>[] = [];
+    let registered = false;
+
+    // iPhone only: clear the red badge. Errors are ignored.
+    const clearBadge = () => {
+      if (!isIOS) return;
+      PushNotifications.removeAllDeliveredNotifications().catch(() => {});
+    };
+
+    const initPushNotifications = async () => {
       console.log('[PUSH] Initializing push notifications on native platform');
       setIsSupported(true);
 
       // IMPORTANT: Add listeners BEFORE registering, otherwise the token callback can be missed.
-      PushNotifications.addListener('registration', async (tokenData) => {
-        console.log('[PUSH] ✅ Registration SUCCESS! Token:', tokenData.value.substring(0, 20) + '...');
+      handles.push(PushNotifications.addListener('registration', (tokenData) => {
+        console.log('[PUSH] ✅ Registration SUCCESS');
+        registered = true;
+        rememberDevicePushToken(tokenData.value);
         setToken(tokenData.value);
-      });
+        clearBadge();
+      }));
 
-      PushNotifications.addListener('registrationError', (error) => {
+      handles.push(PushNotifications.addListener('registrationError', (error) => {
         console.error('[PUSH] ❌ Registration ERROR:', JSON.stringify(error));
-      });
+      }));
 
-      PushNotifications.addListener('pushNotificationReceived', (notification) => {
+      handles.push(PushNotifications.addListener('pushNotificationReceived', (notification) => {
         console.log('[PUSH] Notification received:', JSON.stringify(notification));
-      });
+      }));
 
-      PushNotifications.addListener('pushNotificationActionPerformed', (notification) => {
+      handles.push(PushNotifications.addListener('pushNotificationActionPerformed', (notification) => {
         console.log('[PUSH] Notification action:', JSON.stringify(notification));
-      });
+      }));
+
+      if (isIOS) {
+        // Clear the badge again each time the app comes back to the foreground.
+        handles.push(CapacitorApp.addListener('appStateChange', (state) => {
+          if (state.isActive && registered) clearBadge();
+        }));
+      }
 
       try {
         // Check current permission status first
@@ -113,13 +137,15 @@ export const usePushNotifications = () => {
     initPushNotifications();
 
     return () => {
-      if (!Capacitor.isNativePlatform()) return;
-      PushNotifications.removeAllListeners();
+      handles.forEach((handle) => {
+        handle.then((h) => h.remove()).catch(() => {});
+      });
     };
 
   }, []);
 
-  // Save token when we have both token and userId
+  // Save token when we have both token and userId. This also runs again when someone
+  // signs back in on the same phone without closing the app (userId goes null, then set).
   useEffect(() => {
     if (token && userId) {
       console.log('[PUSH] Have both token and userId, saving to database');

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { User, Session } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
+import { removePushTokenBeforeSignOut } from "@/lib/push-sign-out";
 
 export function useAuth() {
   const [user, setUser] = useState<User | null>(null);
@@ -36,6 +37,7 @@ export function useAuth() {
   }, []);
 
   const signOut = async () => {
+    await removePushTokenBeforeSignOut();
     await supabase.auth.signOut();
   };
 

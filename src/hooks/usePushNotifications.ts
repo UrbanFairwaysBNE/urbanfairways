@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { PushNotifications } from '@capacitor/push-notifications';
-import { App as CapacitorApp } from '@capacitor/app';
 import type { PluginListenerHandle } from '@capacitor/core';
 import { rememberDevicePushToken } from '@/lib/push-sign-out';
 import { supabase } from '@/integrations/supabase/client';
@@ -76,6 +75,21 @@ export const usePushNotifications = () => {
       PushNotifications.removeAllDeliveredNotifications().catch(() => {});
     };
 
+    // Capacitor's own core fires 'resume' on document when the app returns to the
+    // foreground; 'visibilitychange' covers the same moment where it doesn't. Plain
+    // document listeners, so no other code's cleanup can take them away.
+    const handleResume = () => {
+      if (registered) clearBadge();
+    };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible' && registered) clearBadge();
+    };
+
+    if (isIOS) {
+      document.addEventListener('resume', handleResume);
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+    }
+
     const initPushNotifications = async () => {
       console.log('[PUSH] Initializing push notifications on native platform');
       setIsSupported(true);
@@ -100,13 +114,6 @@ export const usePushNotifications = () => {
       handles.push(PushNotifications.addListener('pushNotificationActionPerformed', (notification) => {
         console.log('[PUSH] Notification action:', JSON.stringify(notification));
       }));
-
-      if (isIOS) {
-        // Clear the badge again each time the app comes back to the foreground.
-        handles.push(CapacitorApp.addListener('appStateChange', (state) => {
-          if (state.isActive && registered) clearBadge();
-        }));
-      }
 
       try {
         // Check current permission status first
@@ -137,6 +144,10 @@ export const usePushNotifications = () => {
     initPushNotifications();
 
     return () => {
+      if (isIOS) {
+        document.removeEventListener('resume', handleResume);
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
+      }
       handles.forEach((handle) => {
         handle.then((h) => h.remove()).catch(() => {});
       });

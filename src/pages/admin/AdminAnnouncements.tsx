@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { AdminLayout } from "@/components/admin/AdminLayout";
+import { useAdminAuth } from "@/hooks/useAdminAuth";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -71,6 +72,7 @@ const invokePush = async (
 };
 
 const AdminAnnouncements = () => {
+  const { isAdmin, isLoading: authLoading } = useAdminAuth();
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isDialogOpen, setIsDialogOpen] = useState(false);
@@ -89,8 +91,10 @@ const AdminAnnouncements = () => {
   const [expiresAt, setExpiresAt] = useState("");
 
   useEffect(() => {
-    fetchAnnouncements();
-  }, []);
+    if (isAdmin) {
+      fetchAnnouncements();
+    }
+  }, [isAdmin]);
 
   const fetchAnnouncements = async () => {
     setIsLoading(true);
@@ -286,6 +290,20 @@ const AdminAnnouncements = () => {
       fetchAnnouncements();
     }
   };
+
+  if (authLoading) {
+    return (
+      <AdminLayout>
+        <div className="flex items-center justify-center h-64">
+          <Loader2 className="h-8 w-8 animate-spin text-primary" />
+        </div>
+      </AdminLayout>
+    );
+  }
+
+  if (!isAdmin) {
+    return null;
+  }
 
   return (
     <AdminLayout>

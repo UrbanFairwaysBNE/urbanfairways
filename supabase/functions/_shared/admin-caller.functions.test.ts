@@ -1,5 +1,5 @@
 // A refused caller must never reach the body, Stripe, the database or email
-// in delete-customer, cancel-membership or send-bulk-email. Everything outside
+// in delete-customer, cancel-membership, send-bulk-email or complete-account-deletion. Everything outside
 // the functions is a fake: nothing here talks to a real service.
 import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
 
@@ -49,6 +49,10 @@ mock.module("https://esm.sh/@supabase/supabase-js@2.57.2", supabaseModule);
 mock.module("npm:@supabase/supabase-js@2.57.2", supabaseModule);
 mock.module("npm:@supabase/supabase-js@2", supabaseModule);
 mock.module("https://esm.sh/stripe@18.5.0", () => ({ default: FakeStripe }));
+mock.module("npm:stripe@18.5.0", () => ({ default: FakeStripe }));
+mock.module("npm:@supabase/supabase-js@2/cors", () => ({
+  corsHeaders: { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type" },
+}));
 mock.module("npm:resend@2.0.0", () => ({ Resend: FakeResend }));
 
 const env: Record<string, string> = {
@@ -69,10 +73,11 @@ const realDeno = (globalThis as any).Deno;
   throw new Error("reached");
 };
 
+const FUNCTIONS = ["delete-customer", "cancel-membership", "send-bulk-email", "complete-account-deletion"];
 const functions: Record<string, Handler> = {};
 
 beforeAll(async () => {
-  for (const name of ["delete-customer", "cancel-membership", "send-bulk-email"]) {
+  for (const name of FUNCTIONS) {
     const before = handlers.length;
     await import(`../${name}/index.ts`);
     expect(handlers.length).toBe(before + 1);
@@ -95,12 +100,20 @@ const post = (headers: Record<string, string>) =>
   new Request("http://localhost/fn", {
     method: "POST",
     headers: { "Content-Type": "application/json", ...headers },
-    body: JSON.stringify({ user_id: "00000000-0000-0000-0000-000000000000", to: "nobody@example.invalid", subject: "s", html: "h" }),
+    body: JSON.stringify({
+      user_id: "00000000-0000-0000-0000-000000000000",
+      to: "nobody@example.invalid",
+      subject: "s",
+      html: "h",
+      request_id: "00000000-0000-4000-8000-000000000000",
+      action: "complete",
+      confirm: "DELETE",
+    }),
   });
 
 const beyondTheCheck = () => touched.filter((t) => !t.startsWith("check:"));
 
-for (const name of ["delete-customer", "cancel-membership", "send-bulk-email"]) {
+for (const name of FUNCTIONS) {
   describe(`${name} refuses callers before doing anything`, () => {
     test("signed out: 401, nothing touched at all", async () => {
       const req = post({});

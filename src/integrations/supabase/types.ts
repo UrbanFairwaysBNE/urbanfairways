@@ -14,6 +14,46 @@ export type Database = {
   }
   public: {
     Tables: {
+      account_deletion_requests: {
+        Row: {
+          claimed_at: string | null
+          completed_at: string | null
+          completed_by: string | null
+          due_at: string
+          email_sent_at: string | null
+          id: string
+          requested_at: string
+          status: string
+          user_id: string
+          withdrawn_at: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          claimed_at?: string | null
+          completed_at?: string | null
+          completed_by?: string | null
+          due_at?: string
+          email_sent_at?: string | null
+          id?: string
+          requested_at?: string
+          status?: string
+          user_id: string
+          withdrawn_at?: string | null
+        }
+        Update: {
+          claimed_at?: string | null
+          completed_at?: string | null
+          completed_by?: string | null
+          due_at?: string
+          email_sent_at?: string | null
+          id?: string
+          requested_at?: string
+          status?: string
+          user_id?: string
+          withdrawn_at?: string | null
+        }
+        Relationships: []
+      }
       adhoc_sms_log: {
         Row: {
           booking_id: string

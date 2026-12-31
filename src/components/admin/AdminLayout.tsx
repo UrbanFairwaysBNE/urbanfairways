@@ -25,6 +25,7 @@ import venueLogo from "@/assets/venue-logo.png";
 import { AdminOrderNotifications } from "./AdminOrderNotifications";
 import { AdminBusyOverlay } from "./AdminBusyOverlay";
 import { useTenant } from "@/config/tenant";
+import { useQuery } from "@tanstack/react-query";
 
 
 
@@ -49,6 +50,18 @@ const navItems = [
 export function AdminLayout({ children }: AdminLayoutProps) {
   const { tenant } = useTenant();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  // Open account deletion requests, shown as a small count on Customers.
+  const { data: deletionRequests = 0 } = useQuery({
+    queryKey: ["deletion-requests-count"],
+    queryFn: async () => {
+      const { count, error } = await supabase
+        .from("account_deletion_requests")
+        .select("id", { count: "exact", head: true })
+        .in("status", ["requested", "completing"]);
+      if (error) throw error;
+      return count ?? 0;
+    },
+  });
   const location = useLocation();
   const navigate = useNavigate();
   const { toast } = useToast();
@@ -100,6 +113,14 @@ export function AdminLayout({ children }: AdminLayoutProps) {
               >
                 <Icon className="h-5 w-5" />
                 <span className="font-medium">{item.label}</span>
+                {item.path === "/admin/customers" && deletionRequests > 0 && (
+                  <span
+                    className="ml-auto rounded-full bg-destructive px-2 py-0.5 text-xs font-medium text-destructive-foreground"
+                    aria-label={`${deletionRequests} deletion request${deletionRequests === 1 ? "" : "s"}`}
+                  >
+                    {deletionRequests}
+                  </span>
+                )}
               </Link>
             );
           })}
@@ -160,6 +181,14 @@ export function AdminLayout({ children }: AdminLayoutProps) {
                 >
                   <Icon className="h-5 w-5" />
                   <span className="font-medium">{item.label}</span>
+                  {item.path === "/admin/customers" && deletionRequests > 0 && (
+                    <span
+                      className="ml-auto rounded-full bg-destructive px-2 py-0.5 text-xs font-medium text-destructive-foreground"
+                      aria-label={`${deletionRequests} deletion request${deletionRequests === 1 ? "" : "s"}`}
+                    >
+                      {deletionRequests}
+                    </span>
+                  )}
                 </Link>
               );
             })}

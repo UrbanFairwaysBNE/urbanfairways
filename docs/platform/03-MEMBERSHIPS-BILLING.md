@@ -71,22 +71,38 @@ Complimentary memberships are assigned from Customers → customer three-dot men
 
 ## Customer account deletion
 
-My Account → Delete account (hidden for admins) calls `delete-my-account`. The account is
-always the signed-in caller; the password is re-checked on the server and the word DELETE
-is required. Upcoming bookings block it, so the normal cancellation rules apply first.
+Customers do not delete their own account. My Account → Delete account (hidden for admins)
+sends a **deletion request** that an admin completes within 7 days.
 
-Order: Stripe (every customer under the **login's** email, every subscription cancelled
-immediately with no refund or proration, re-listed to confirm, then the Stripe customers
-deleted) → live door codes revoked → `delete_customer_account_data()` → the customer's
-files → the login. Stripe customers saved for the user in `membership_payments` are checked
-too: one under another email only has this user's subscriptions ended (subscription
-metadata user id, or the only profile with that customer id) and is not deleted; if a live
-one can't be attributed the deletion stops (`billing_unclear`). A paid, non-`custom_billing`
-member with no subscription found at all, live or ended, stops with `billing_unconfirmed`;
-both send `admin_alert_email` a note with the user id only. The dialog adds a league line
-when the profile has an SGT account (`has_league_account`).
-If Stripe cannot be confirmed nothing in the database is deleted. Every
-step is safe to repeat, so a retry after a partial failure finishes the job.
+- `account_deletion_requests` holds the request (user id only, no name, email or phone):
+  `requested` → `completing` → `completed`, or `withdrawn`. One open request per user;
+  customers read their own rows, admins read all, only the service role writes.
+- `delete-my-account` is the customer's request function (`status`, `request`, `withdraw`).
+  It cannot delete anything. The account is always the signed-in caller. A request emails
+  `support_email` once (reply-to is the customer's login email); an email failure keeps the
+  request with `email_sent_at` empty. At most 3 requests per user in 24 hours. Membership
+  and payments carry on until an admin completes it.
+- `complete-account-deletion` is admin-only (`requireAdminCaller` before the body is read):
+  `list`, `preview`, `complete` (needs `confirm: "DELETE"`). The account comes only from
+  the request row. It claims the row (`requested` → `completing`) in one conditional update
+  so it can't run twice at once or be withdrawn midway. A stop before anything changed goes
+  back to `requested`; a stop after billing was ended stays `completing` and is finished by
+  pressing the button again. A login already removed another way is marked completed with
+  no email.
+- Admin → Customers shows a "Deletion requests" panel while any are open, and the Customers
+  menu item shows a count.
+
+The deletion steps live in `_shared/account-deletion.ts` (services in
+`_shared/account-deletion-services.ts`): admin accounts refused, upcoming bookings stop it,
+then Stripe (every customer under the **login's** email plus every customer saved for the
+user in `membership_payments`; subscriptions cancelled immediately with no refund or
+proration and re-listed to confirm) → default tier → Stripe customers deleted → live door
+codes revoked → `delete_customer_account_data()` → the customer's files → the login → the
+confirmation email to the login's email. A saved Stripe customer under another email only
+has this user's subscriptions ended and is not deleted; a live one that can't be attributed
+stops with `billing_unclear`. A paid, non-`custom_billing` member with no subscription found
+at all stops with `billing_unconfirmed`. If Stripe cannot be confirmed nothing in the
+database is deleted. Every step is safe to repeat.
 
 Bookings, credit history, membership payments and changes, packs and till records are kept
 with only the random user id; names, emails and phone numbers are removed from what stays.

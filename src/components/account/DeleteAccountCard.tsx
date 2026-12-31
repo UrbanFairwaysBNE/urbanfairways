@@ -1,13 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
@@ -18,20 +16,22 @@ import {
 } from "@/components/ui/dialog";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
-import { useTenant } from "@/config/tenant";
+import { formatBrisbaneDate } from "@/lib/brisbane-time";
 
-const CONFIRM_WORD = "DELETE";
+interface DeletionRequest {
+  requested_at: string;
+  due_at: string;
+  status: "requested" | "completing";
+}
 
-// Keeps the card out of the published site until account deletion is switched on.
-const ACCOUNT_DELETION_ENABLED = false;
-
-interface Preview {
+interface Status {
   membership_name: string | null;
   upcoming_bookings: number;
   credit_balance: number;
   prepaid_hours: number;
   owns_company_account: boolean;
   has_league_account?: boolean;
+  request: DeletionRequest | null;
 }
 
 type Answer = { data: any; code: string | null; message: string | null };
@@ -59,19 +59,13 @@ const formatHours = (n: number) => String(Number(n.toFixed(2)));
 export function DeleteAccountCard() {
   const { t } = useTranslation(["account", "common"]);
   const { user } = useAuth();
-  const { tenant } = useTenant();
-  const navigate = useNavigate();
+  const queryClient = useQueryClient();
 
   const [isAdmin, setIsAdmin] = useState<boolean | null>(null);
   const [open, setOpen] = useState(false);
-  const [preview, setPreview] = useState<Preview | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [password, setPassword] = useState("");
-  const [confirmWord, setConfirmWord] = useState("");
-  const [understood, setUnderstood] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
-  const [isDeleting, setIsDeleting] = useState(false);
-  const deletingRef = useRef(false);
+  const [isWorking, setIsWorking] = useState(false);
+  const workingRef = useRef(false);
 
   const userId = user?.id;
 
@@ -94,59 +88,62 @@ export function DeleteAccountCard() {
         })
       : answer.message || t("account:deleteAccountFailed");
 
-  const openDialog = async () => {
-    setOpen(true);
-    setPreview(null);
-    setLoadError(null);
+  const statusKey = ["account-deletion-status", userId];
+  const statusQuery = useQuery({
+    queryKey: statusKey,
+    enabled: !!userId && isAdmin === false,
+    queryFn: async (): Promise<Status> => {
+      const answer = await callDeleteMyAccount({ action: "status" });
+      if (!answer.data?.success) throw new Error(explain(answer));
+      return answer.data as Status;
+    },
+  });
+
+  if (!userId || isAdmin !== false) return null;
+
+  const status = statusQuery.data ?? null;
+  const request = status?.request ?? null;
+  const credit = Number(status?.credit_balance ?? 0);
+  const hours = Number(status?.prepaid_hours ?? 0);
+  const upcoming = Number(status?.upcoming_bookings ?? 0);
+
+  const openDialog = () => {
     setServerError(null);
-    setPassword("");
-    setConfirmWord("");
-    setUnderstood(false);
-    const answer = await callDeleteMyAccount({ action: "preview" });
-    if (answer.data?.success) setPreview(answer.data as Preview);
-    else setLoadError(explain(answer));
+    setOpen(true);
+    statusQuery.refetch();
   };
 
-  if (!ACCOUNT_DELETION_ENABLED || !userId || isAdmin !== false) return null;
-
-  const credit = Number(preview?.credit_balance ?? 0);
-  const hours = Number(preview?.prepaid_hours ?? 0);
-  const upcoming = Number(preview?.upcoming_bookings ?? 0);
-  const needsAck = !!preview && (credit > 0 || hours > 0 || !!preview.membership_name);
-  const canDelete =
-    !!preview && upcoming === 0 && password.length > 0 && confirmWord === CONFIRM_WORD && (!needsAck || understood) && !isDeleting;
-
-  const handleDelete = async () => {
-    if (!canDelete || deletingRef.current) return;
-    deletingRef.current = true;
-    setIsDeleting(true);
+  // One request at a time, however often the button is pressed.
+  const run = async (action: "request" | "withdraw", doneMessage: string) => {
+    if (workingRef.current) return;
+    workingRef.current = true;
+    setIsWorking(true);
     setServerError(null);
-    const answer = await callDeleteMyAccount({ action: "delete", confirm: CONFIRM_WORD, password });
+    const answer = await callDeleteMyAccount({ action });
+    workingRef.current = false;
+    setIsWorking(false);
     if (answer.data?.success) {
+      queryClient.setQueryData(statusKey, (old: Status | undefined) =>
+        old ? { ...old, request: (answer.data.request as DeletionRequest | null) ?? null } : old,
+      );
+      queryClient.invalidateQueries({ queryKey: statusKey });
       setOpen(false);
-      navigate("/", { replace: true });
-      try {
-        await supabase.auth.signOut({ scope: "local" });
-      } catch {
-        // The login no longer exists; the local session is cleared either way.
-      }
-      toast.success(t("account:deleteAccountDone"));
+      toast.success(doneMessage);
       return;
     }
-    // Failed: show the server's reason and keep them signed in.
-    setServerError(explain(answer));
-    setPassword("");
-    deletingRef.current = false;
-    setIsDeleting(false);
+    const reason = explain(answer);
+    if (open) setServerError(reason);
+    else toast.error(reason);
+    queryClient.invalidateQueries({ queryKey: statusKey });
   };
 
   const lossLine =
     credit > 0 && hours > 0
-      ? t("account:deleteAccountLoseBoth", { credit: credit.toFixed(2), hours: formatHours(hours), email: tenant.support_email })
+      ? t("account:deleteAccountLoseBoth", { credit: credit.toFixed(2), hours: formatHours(hours) })
       : credit > 0
-        ? t("account:deleteAccountLoseCredit", { credit: credit.toFixed(2), email: tenant.support_email })
+        ? t("account:deleteAccountLoseCredit", { credit: credit.toFixed(2) })
         : hours > 0
-          ? t("account:deleteAccountLoseHours", { hours: formatHours(hours), email: tenant.support_email })
+          ? t("account:deleteAccountLoseHours", { hours: formatHours(hours) })
           : null;
 
   return (
@@ -160,97 +157,82 @@ export function DeleteAccountCard() {
               </div>
               <div>
                 <CardTitle>{t("account:deleteAccountTitle")}</CardTitle>
-                <CardDescription>{t("account:deleteAccountDesc")}</CardDescription>
+                <CardDescription>
+                  {request
+                    ? request.status === "completing"
+                      ? t("account:deleteAccountInProgress")
+                      : t("account:deleteAccountRequested", {
+                          requested: formatBrisbaneDate(request.requested_at),
+                          due: formatBrisbaneDate(request.due_at),
+                        })
+                    : t("account:deleteAccountDesc")}
+                </CardDescription>
               </div>
             </div>
-            <Button
-              variant="outline"
-              className="border-destructive text-destructive hover:bg-destructive hover:text-destructive-foreground"
-              onClick={openDialog}
-            >
-              {t("account:deleteAccountTitle")}
-            </Button>
+            {statusQuery.isLoading ? (
+              <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+            ) : request ? (
+              request.status === "requested" && (
+                <Button
+                  variant="outline"
+                  disabled={isWorking}
+                  onClick={() => run("withdraw", t("account:deleteAccountWithdrawn"))}
+                >
+                  {isWorking && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
+                  {t("account:deleteAccountWithdraw")}
+                </Button>
+              )
+            ) : (
+              <Button
+                variant="outline"
+                className="border-destructive text-destructive hover:bg-destructive hover:text-destructive-foreground"
+                onClick={openDialog}
+              >
+                {t("account:deleteAccountRequestButton")}
+              </Button>
+            )}
           </div>
         </CardHeader>
       </Card>
 
-      <Dialog open={open} onOpenChange={(next) => !isDeleting && setOpen(next)}>
+      <Dialog open={open} onOpenChange={(next) => !isWorking && setOpen(next)}>
         <DialogContent className="max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>{t("account:deleteAccountDialogTitle")}</DialogTitle>
             <DialogDescription>{t("account:deleteAccountDialogDesc")}</DialogDescription>
           </DialogHeader>
 
-          {!preview && !loadError && (
+          {!status && !statusQuery.isError && (
             <div className="flex justify-center py-8">
               <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
             </div>
           )}
 
-          {loadError && <p className="text-sm text-destructive">{loadError}</p>}
-
-          {preview && upcoming > 0 && (
-            <div className="space-y-4">
-              <p className="text-sm">{t("account:deleteAccountUpcoming", { count: upcoming })}</p>
-              <Button onClick={() => navigate("/my-bookings")}>{t("account:deleteAccountMyBookings")}</Button>
-            </div>
+          {!status && statusQuery.isError && (
+            <p className="text-sm text-destructive">
+              {(statusQuery.error as Error)?.message || t("account:deleteAccountFailed")}
+            </p>
           )}
 
-          {preview && upcoming === 0 && (
+          {status && (
             <div className="space-y-4">
               <ul className="list-disc space-y-2 pl-5 text-sm">
-                {preview.membership_name && (
-                  <li>{t("account:deleteAccountMembershipEnds", { name: preview.membership_name })}</li>
+                <li>{t("account:deleteAccountWithin7")}</li>
+                {status.membership_name && (
+                  <li>{t("account:deleteAccountMembershipContinues", { name: status.membership_name })}</li>
                 )}
+                {upcoming > 0 && <li>{t("account:deleteAccountUpcoming", { count: upcoming })}</li>}
                 {lossLine && <li>{lossLine}</li>}
-                {preview.owns_company_account && <li>{t("account:deleteAccountCompanyCloses")}</li>}
-                {preview.has_league_account && <li>{t("account:deleteAccountLeagueKept")}</li>}
+                {status.owns_company_account && <li>{t("account:deleteAccountCompanyCloses")}</li>}
+                {status.has_league_account && <li>{t("account:deleteAccountLeagueKept")}</li>}
                 <li>
                   {t("account:deleteAccountWhatWeDelete")}{" "}
                   <Link to="/privacy" className="underline text-foreground">
                     {t("account:deleteAccountPrivacyLink")}
                   </Link>
                 </li>
-                <li className="font-medium">{t("account:deleteAccountCantUndo")}</li>
+                <li className="font-medium">{t("account:deleteAccountChangeMind")}</li>
               </ul>
-
-              <div className="space-y-2">
-                <Label htmlFor="delete-account-password">{t("account:password")}</Label>
-                <Input
-                  id="delete-account-password"
-                  type="password"
-                  autoComplete="current-password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  disabled={isDeleting}
-                />
-              </div>
-
-              <div className="space-y-2">
-                <Label htmlFor="delete-account-confirm">{t("account:deleteAccountTypeDelete", { word: CONFIRM_WORD })}</Label>
-                <Input
-                  id="delete-account-confirm"
-                  autoComplete="off"
-                  autoCapitalize="characters"
-                  value={confirmWord}
-                  onChange={(e) => setConfirmWord(e.target.value)}
-                  disabled={isDeleting}
-                />
-              </div>
-
-              {needsAck && (
-                <div className="flex items-start gap-2">
-                  <Checkbox
-                    id="delete-account-understood"
-                    checked={understood}
-                    onCheckedChange={(v) => setUnderstood(v === true)}
-                    disabled={isDeleting}
-                  />
-                  <Label htmlFor="delete-account-understood" className="leading-snug">
-                    {t("account:deleteAccountUnderstand")}
-                  </Label>
-                </div>
-              )}
 
               {serverError && (
                 <p role="alert" className="text-sm text-destructive">
@@ -261,12 +243,16 @@ export function DeleteAccountCard() {
           )}
 
           <DialogFooter>
-            <Button variant="outline" onClick={() => setOpen(false)} disabled={isDeleting}>
+            <Button variant="outline" onClick={() => setOpen(false)} disabled={isWorking}>
               {t("account:deleteAccountKeep")}
             </Button>
-            {preview && upcoming === 0 && (
-              <Button variant="destructive" onClick={handleDelete} disabled={!canDelete}>
-                {isDeleting && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
+            {status && (
+              <Button
+                variant="destructive"
+                onClick={() => run("request", t("account:deleteAccountRequestSent"))}
+                disabled={isWorking}
+              >
+                {isWorking && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
                 {t("account:deleteAccountConfirmButton")}
               </Button>
             )}

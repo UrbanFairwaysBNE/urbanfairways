@@ -84,6 +84,7 @@ import { CreditTransactionHistory } from "@/components/admin/CreditTransactionHi
 import { CustomerHistoryDialog } from "@/components/admin/CustomerHistoryDialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { MembersSection } from "@/components/admin/MembersSection";
+import { DeletionRequestsPanel } from "@/components/admin/DeletionRequestsPanel";
 import { format } from "date-fns";
 import { useIsMobile } from "@/hooks/use-mobile";
 
@@ -1385,6 +1386,8 @@ export default function AdminCustomers() {
             </div>
           )}
         </div>
+
+        <DeletionRequestsPanel />
 
         {/* Tabs */}
         <Tabs value={activeTab} onValueChange={setActiveTab}>

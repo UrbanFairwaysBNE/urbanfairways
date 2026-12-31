@@ -27,6 +27,7 @@ import { AlertCircle } from "lucide-react";
 import { PrepaidPacksCard } from "@/components/account/PrepaidPacksCard";
 import { CorporateStaffCard } from "@/components/account/CorporateStaffCard";
 import { LanguageCard } from "@/components/account/LanguageCard";
+import { DeleteAccountCard } from "@/components/account/DeleteAccountCard";
 
 import { useCorporate } from "@/hooks/useCorporate";
 import { useTranslation } from "react-i18next";
@@ -891,6 +892,9 @@ const MyAccount = () => {
 
           {/* Language */}
           <LanguageCard />
+
+          {/* Delete account */}
+          <DeleteAccountCard />
 
 
 

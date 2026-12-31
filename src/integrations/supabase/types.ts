@@ -3987,6 +3987,10 @@ export type Database = {
         Returns: number
       }
       corporate_id_for_user: { Args: { _user_id: string }; Returns: string }
+      delete_customer_account_data: {
+        Args: { _user_id: string }
+        Returns: undefined
+      }
       expire_pack_lots: { Args: Record<PropertyKey, never>; Returns: number }
       has_role: {
         Args: {

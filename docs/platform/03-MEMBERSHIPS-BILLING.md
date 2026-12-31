@@ -69,6 +69,23 @@ Complimentary memberships are assigned from Customers → customer three-dot men
 - Admin → Members shows Net New (green), Returning (blue) and Lost (red), deduplicating
   customers who bounce in and out within a week.
 
+## Customer account deletion
+
+My Account → Delete account (hidden for admins) calls `delete-my-account`. The account is
+always the signed-in caller; the password is re-checked on the server and the word DELETE
+is required. Upcoming bookings block it, so the normal cancellation rules apply first.
+
+Order: Stripe (every customer under the **login's** email, every subscription cancelled
+immediately with no refund or proration, re-listed to confirm, then the Stripe customers
+deleted) → live door codes revoked → `delete_customer_account_data()` → the customer's
+files → the login. If Stripe cannot be confirmed nothing in the database is deleted. Every
+step is safe to repeat, so a retry after a partial failure finishes the job.
+
+Bookings, credit history, membership payments and changes, packs and till records are kept
+with only the random user id; names, emails and phone numbers are removed from what stays.
+Unused credit and prepaid hours are not refunded automatically: the customer's confirmation
+email states the amounts and `admin_alert_email` gets a note without any identity.
+
 ## Pricing changes
 
 `update-pricing` creates a new Stripe price, archives the old one, updates

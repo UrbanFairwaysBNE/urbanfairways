@@ -89,8 +89,8 @@ export function SmsTemplatesSection() {
   const { toast } = useToast();
   const [templates, setTemplates] = useState<SmsTemplate[]>([]);
   const [isLoading, setIsLoading] = useState(true);
-  const [doorCode, setDoorCode] = useState("7675#");
-  const [doorCodeInput, setDoorCodeInput] = useState("7675#");
+  const [doorCode, setDoorCode] = useState("");
+  const [doorCodeInput, setDoorCodeInput] = useState("");
   const [savingDoorCode, setSavingDoorCode] = useState(false);
 
   const [editing, setEditing] = useState<SmsTemplate | null>(null);
@@ -107,7 +107,7 @@ export function SmsTemplatesSection() {
       supabase.from("system_settings").select("door_code").eq("id", "global").maybeSingle(),
     ]);
     if (tpls) setTemplates(tpls as SmsTemplate[]);
-    const dc = (sys as any)?.door_code || "7675#";
+    const dc = (sys as any)?.door_code || "";
     setDoorCode(dc);
     setDoorCodeInput(dc);
     setIsLoading(false);
@@ -166,6 +166,7 @@ export function SmsTemplatesSection() {
   };
 
   const saveDoorCode = async () => {
+    if (!doorCodeInput.trim()) return;
     setSavingDoorCode(true);
     const { error } = await supabase
       .from("system_settings")
@@ -196,7 +197,7 @@ export function SmsTemplatesSection() {
       .replace(/{end_time_24}/g, "16:00")
       .replace(/{bay_number}/g, "3")
       .replace(/{bay_name}/g, "Bay 3")
-      .replace(/{door_code}/g, doorCode)
+      .replace(/{door_code}/g, doorCode || "123456#")
       .replace(/{staffed_status}/g, "Staffed hours");
 
   return (

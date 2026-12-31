@@ -4,6 +4,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.2";
 import { Resend } from "npm:resend@2.0.0";
 import { renderBrandedEmail } from "../_shared/email-wrapper.ts";
 import { getTenant, tenantHubUrl } from "../_shared/tenant.ts";
+import { requireAdminCaller } from "../_shared/admin-caller.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -19,6 +20,9 @@ serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
+
+  const refused = await requireAdminCaller(req, corsHeaders);
+  if (refused) return refused;
 
   try {
     logStep("Function started");

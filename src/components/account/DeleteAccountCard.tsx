@@ -22,6 +22,9 @@ import { useTenant } from "@/config/tenant";
 
 const CONFIRM_WORD = "DELETE";
 
+// Keeps the card out of the published site until account deletion is switched on.
+const ACCOUNT_DELETION_ENABLED = false;
+
 interface Preview {
   membership_name: string | null;
   upcoming_bookings: number;
@@ -103,7 +106,7 @@ export function DeleteAccountCard() {
     else setLoadError(explain(answer));
   };
 
-  if (!userId || isAdmin !== false) return null;
+  if (!ACCOUNT_DELETION_ENABLED || !userId || isAdmin !== false) return null;
 
   const credit = Number(preview?.credit_balance ?? 0);
   const hours = Number(preview?.prepaid_hours ?? 0);

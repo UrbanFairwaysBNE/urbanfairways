@@ -3,6 +3,7 @@ import { createClient } from "npm:@supabase/supabase-js@2.57.2";
 import { getTenant, tenantBookingUrl, TenantConfig } from "../_shared/tenant.ts";
 import { renderBrandedEmail } from "../_shared/email-wrapper.ts";
 import { unsubscribeToken, unsubscribeUrl, isMarketingSuppressed } from "../_shared/marketing-unsubscribe.ts";
+import { requireAdminCaller } from "../_shared/admin-caller.ts";
 
 const resend = new Resend(Deno.env.get("RESEND_API_KEY"));
 
@@ -26,6 +27,9 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
+
+  const refused = await requireAdminCaller(req, corsHeaders);
+  if (refused) return refused;
 
   try {
     logStep("Function started");

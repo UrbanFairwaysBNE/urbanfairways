@@ -37,7 +37,7 @@ smoke-tests the logic that was already proven at Birdies.
 | Stripe live vs test mode | **LOW** | Keys are set but nothing has transacted. Confirm which mode the keys are in before you take a real payment. |
 | Email sending | **LOW** | All functions send from `info@urbanfairways.com.au` (from `tenant_settings.sender_email`), but the sending domain configured was `send.urbanfairways.com.au`. If Resend has not verified the exact from-domain, **every email silently fails**. Verify before anything else. |
 | Email/SMS templates | HIGH | 24 email templates, 4 SMS templates present and branded. |
-| Door access | **LOW** | `door_access_settings.enabled = false`, provider = `manual`, mode = `daily`, fixed code `7675#`. Smart Padel integration is still an open decision. Booking emails will carry whatever this resolves to — if it's wrong, every customer is locked out. |
+| Door access | **LOW** | `door_access_settings.enabled = false`, provider = `manual`, mode = `daily`, with a fixed fallback code (set in Settings → Door Access). Smart Padel integration is still an open decision. Booking emails will carry whatever this resolves to — if it's wrong, every customer is locked out. |
 | Bay Controller | MEDIUM | Only **2 of 7** `bay_devices` rows exist. Bays 3–7 have no device record. |
 | Tapo plugs | MEDIUM | Discovery/MAC binding is new code, not Birdies-proven. Your Mango bench covers this. |
 | League (SGT) | **LOW** | `sgt_club_config`, `sgt_api_config`, tours, tournaments and members are **all empty**. The league is entirely unconfigured. |

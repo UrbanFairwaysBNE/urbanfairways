@@ -22,6 +22,10 @@ export interface AccountSummary {
   creditBalance: number;
   prepaidHours: number;
   ownsCompany: boolean;
+  /** The membership is billed outside Stripe subscriptions (custom_billing). */
+  customBilling?: boolean;
+  /** The profile has a linked SGT account. */
+  hasLeagueAccount?: boolean;
   language?: "en" | "zh";
 }
 
@@ -31,12 +35,21 @@ export interface OpenBooking {
   end_time: string; // HH:MM[:SS]
 }
 
+export interface StripeSub {
+  id: string;
+  status: string;
+  /** The account id our checkout stored on the subscription, when there is one. */
+  metadataUserId?: string | null;
+}
+
 export interface StripePort {
   listCustomers(email: string, startingAfter?: string): Promise<{ ids: string[]; hasMore: boolean }>;
   listSubscriptions(
     customerId: string,
     startingAfter?: string,
-  ): Promise<{ items: { id: string; status: string }[]; hasMore: boolean }>;
+  ): Promise<{ items: StripeSub[]; hasMore: boolean }>;
+  /** exists is false when Stripe says the customer is already deleted or doesn't exist. */
+  getCustomer(id: string): Promise<{ exists: boolean; email: string | null }>;
   /** Cancels immediately, with no refund and no proration charge. */
   cancelSubscription(id: string): Promise<void>;
   deleteCustomer(id: string): Promise<void>;
@@ -60,6 +73,13 @@ export interface Deps {
   nowLocal(): string;
   /** null when the Stripe key is missing. */
   stripe: StripePort | null;
+  /** Every distinct stripe_customer_id saved for this user in membership_payments. */
+  listSavedStripeCustomerIds(userId: string): Promise<string[]>;
+  /** How many different profiles have this stripe_customer_id in membership_payments. */
+  countProfilesForStripeCustomer(customerId: string): Promise<number>;
+  supportEmail(): Promise<string>;
+  /** A note to the venue that a member's deletion needs a hand. Carries the user id only. */
+  sendAdminHelpNote(userId: string): Promise<void>;
   setDefaultTier(userId: string): Promise<void>;
   listLiveDoorCodeIds(userId: string): Promise<string[]>;
   /** Must throw unless the code is confirmed removed from the locks. */
@@ -117,7 +137,7 @@ async function allCustomerIds(stripe: StripePort, email: string): Promise<string
 }
 
 async function allSubscriptions(stripe: StripePort, customerId: string) {
-  const items: { id: string; status: string }[] = [];
+  const items: StripeSub[] = [];
   let after: string | undefined;
   for (let page = 0; page < MAX_PAGES; page++) {
     const res = await stripe.listSubscriptions(customerId, after);
@@ -130,30 +150,97 @@ async function allSubscriptions(stripe: StripePort, customerId: string) {
 
 const isLive = (status: string) => !ENDED_SUBSCRIPTION_STATUSES.includes(status);
 
+/** Thrown when it can't be told whose a live subscription is. Nothing has been changed. */
+export class BillingUnclear extends Error {
+  constructor() {
+    super("A subscription's owner can't be told");
+    this.name = "BillingUnclear";
+  }
+}
+
+export interface BillingPlan {
+  /** Customers that are this person's: checked in full and deleted afterwards. */
+  ownCustomerIds: string[];
+  /** Saved customers under another email: only this user's subscriptions are ended; the customer stays. */
+  otherCustomerIds: string[];
+  /** This user's subscriptions on those other customers. */
+  mineOnOther: string[];
+  /** Live subscriptions to cancel. */
+  toCancel: string[];
+  /** Every subscription of this user's that was found, live or ended. */
+  found: number;
+}
+
+export interface BillingInput {
+  userId: string;
+  loginEmail: string;
+  savedCustomerIds: string[];
+  countProfiles(customerId: string): Promise<number>;
+}
+
 /**
- * Ends every subscription under the login's email, confirms none is live, and
- * returns the customers to delete. Throws when anything cannot be confirmed.
+ * Finds every subscription that could still bill this person. Read-only.
+ * Customers come from the login's email, plus every Stripe customer saved
+ * against the user in membership_payments.
  */
-export async function endStripeBilling(
-  stripe: StripePort,
-  loginEmail: string,
-): Promise<{ customerIds: string[]; cancelled: number }> {
-  const customerIds = await allCustomerIds(stripe, loginEmail);
-  let cancelled = 0;
-  for (const customerId of customerIds) {
+export async function planStripeBilling(stripe: StripePort, input: BillingInput): Promise<BillingPlan> {
+  const login = input.loginEmail.trim().toLowerCase();
+  const ownCustomerIds = await allCustomerIds(stripe, input.loginEmail);
+  const otherCustomerIds: string[] = [];
+
+  for (const id of [...new Set(input.savedCustomerIds)]) {
+    if (!id || ownCustomerIds.includes(id)) continue;
+    const customer = await stripe.getCustomer(id);
+    if (!customer.exists) continue; // already deleted, or never existed
+    const email = (customer.email ?? "").trim().toLowerCase();
+    if (!email || email === login) ownCustomerIds.push(id);
+    else otherCustomerIds.push(id);
+  }
+
+  const plan: BillingPlan = { ownCustomerIds, otherCustomerIds, mineOnOther: [], toCancel: [], found: 0 };
+
+  for (const customerId of ownCustomerIds) {
     for (const sub of await allSubscriptions(stripe, customerId)) {
-      if (isLive(sub.status)) {
-        await stripe.cancelSubscription(sub.id);
-        cancelled++;
+      plan.found++;
+      if (isLive(sub.status)) plan.toCancel.push(sub.id);
+    }
+  }
+
+  // A saved customer under another email: only subscriptions that belong to this user.
+  for (const customerId of otherCustomerIds) {
+    const subs = await allSubscriptions(stripe, customerId);
+    if (subs.length === 0) continue;
+    const onlyProfile = (await input.countProfiles(customerId)) === 1;
+    for (const sub of subs) {
+      const owner = sub.metadataUserId || null;
+      const mine = owner === input.userId || (!owner && onlyProfile);
+      const someoneElses = !!owner && owner !== input.userId && !onlyProfile;
+      if (mine) {
+        plan.found++;
+        plan.mineOnOther.push(sub.id);
+        if (isLive(sub.status)) plan.toCancel.push(sub.id);
+      } else if (!someoneElses && isLive(sub.status)) {
+        throw new BillingUnclear();
       }
     }
   }
-  // List again: nothing may still be live.
-  for (const customerId of customerIds) {
+  return plan;
+}
+
+/** Cancels what the plan found, then lists again: nothing of this user's may still be live. */
+export async function endStripeBilling(stripe: StripePort, plan: BillingPlan, userId: string): Promise<number> {
+  for (const id of plan.toCancel) await stripe.cancelSubscription(id);
+  for (const customerId of plan.ownCustomerIds) {
     const stillLive = (await allSubscriptions(stripe, customerId)).filter((s) => isLive(s.status));
     if (stillLive.length > 0) throw new Error("A subscription is still live after cancelling");
   }
-  return { customerIds, cancelled };
+  for (const customerId of plan.otherCustomerIds) {
+    const stillLive = (await allSubscriptions(stripe, customerId)).filter(
+      (s) => isLive(s.status) && (plan.mineOnOther.includes(s.id) || s.metadataUserId === userId),
+    );
+    if (stillLive.length > 0) throw new Error("A subscription is still live after cancelling");
+  }
+  return plan.toCancel.length;
 }
 
 const NOT_DELETED = "Your account was not deleted.";
@@ -188,6 +275,7 @@ export async function handleRequest(
         credit_balance: summary.creditBalance,
         prepaid_hours: summary.prepaidHours,
         owns_company_account: summary.ownsCompany,
+        has_league_account: summary.hasLeagueAccount === true,
       },
     };
   }
@@ -230,13 +318,56 @@ export async function handleRequest(
     deps.log("stripe_key_missing");
     return fail(503, "billing_unavailable", `We couldn't reach our payment system, so nothing was changed. ${NOT_DELETED} Please try again later.`);
   }
+  // Finding the billing reads only. Nothing is cancelled until it is all accounted for.
+  const needsAHand = async (code: string, logStep: string, message: (supportEmail: string) => string) => {
+    deps.log(logStep);
+    try {
+      await deps.sendAdminHelpNote(userId);
+    } catch (error) {
+      deps.log("admin_help_note_failed", { kind: errorKind(error) });
+    }
+    return fail(409, code, message(await deps.supportEmail()));
+  };
+  let plan: BillingPlan;
+  try {
+    plan = await planStripeBilling(deps.stripe, {
+      userId,
+      loginEmail: caller.email,
+      savedCustomerIds: await deps.listSavedStripeCustomerIds(userId),
+      countProfiles: deps.countProfilesForStripeCustomer,
+    });
+  } catch (error) {
+    if (error instanceof BillingUnclear) {
+      return needsAHand(
+        "billing_unclear",
+        "billing_unclear",
+        (email) => `We couldn't tell which payments are yours, so your account was not deleted. Please email ${email} and we'll finish it for you.`,
+      );
+    }
+    deps.log("stripe_failed", { kind: errorKind(error) });
+    return fail(502, "billing_failed", `We couldn't confirm your payments were stopped. ${NOT_DELETED} Please try again, or contact us.`);
+  }
+  // A paid membership with no subscription anywhere, live or ended: stop before changing anything.
+  if (summary.membershipName && !summary.customBilling && plan.found === 0) {
+    return needsAHand(
+      "billing_unconfirmed",
+      "billing_unconfirmed",
+      (email) => `We couldn't find the payments for your membership, so your account was not deleted. Please email ${email} and we'll finish it for you.`,
+    );
+  }
+
   let customerIds: string[];
   try {
-    const ended = await endStripeBilling(deps.stripe, caller.email);
-    customerIds = ended.customerIds;
-    deps.log("stripe_subscriptions_ended", { customers: customerIds.length, cancelled: ended.cancelled });
-    // After a confirmed cancel, the tier goes back to the default so a retry is safe.
-    if (ended.cancelled > 0) await deps.setDefaultTier(userId);
+    const cancelled = await endStripeBilling(deps.stripe, plan, userId);
+    const ended = { cancelled };
+    customerIds = plan.ownCustomerIds;
+    deps.log("stripe_subscriptions_ended", {
+      customers: customerIds.length + plan.otherCustomerIds.length,
+      cancelled: ended.cancelled,
+    });
+    // Once billing is confirmed ended, the tier goes back to the default so a retry is safe,
+    // including when the subscription had already ended and its Stripe customer is deleted below.
+    if (ended.cancelled > 0 || (summary.membershipName && !summary.customBilling)) await deps.setDefaultTier(userId);
     for (const customerId of customerIds) await deps.stripe.deleteCustomer(customerId);
     deps.log("stripe_customers_deleted", { customers: customerIds.length });
   } catch (error) {

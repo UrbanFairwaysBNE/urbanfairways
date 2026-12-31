@@ -78,7 +78,14 @@ is required. Upcoming bookings block it, so the normal cancellation rules apply 
 Order: Stripe (every customer under the **login's** email, every subscription cancelled
 immediately with no refund or proration, re-listed to confirm, then the Stripe customers
 deleted) → live door codes revoked → `delete_customer_account_data()` → the customer's
-files → the login. If Stripe cannot be confirmed nothing in the database is deleted. Every
+files → the login. Stripe customers saved for the user in `membership_payments` are checked
+too: one under another email only has this user's subscriptions ended (subscription
+metadata user id, or the only profile with that customer id) and is not deleted; if a live
+one can't be attributed the deletion stops (`billing_unclear`). A paid, non-`custom_billing`
+member with no subscription found at all, live or ended, stops with `billing_unconfirmed`;
+both send `admin_alert_email` a note with the user id only. The dialog adds a league line
+when the profile has an SGT account (`has_league_account`).
+If Stripe cannot be confirmed nothing in the database is deleted. Every
 step is safe to repeat, so a retry after a partial failure finishes the job.
 
 Bookings, credit history, membership payments and changes, packs and till records are kept

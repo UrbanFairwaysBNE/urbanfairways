@@ -36,7 +36,21 @@ function stripePort(key: string): StripePort {
         limit: 100,
         starting_after: startingAfter,
       });
-      return { items: res.data.map((s) => ({ id: s.id, status: s.status })), hasMore: res.has_more };
+      return {
+        items: res.data.map((s) => ({ id: s.id, status: s.status, metadataUserId: s.metadata?.user_id || null })),
+        hasMore: res.has_more,
+      };
+    },
+    async getCustomer(id) {
+      try {
+        const customer = await stripe.customers.retrieve(id);
+        if ((customer as { deleted?: boolean }).deleted) return { exists: false, email: null };
+        return { exists: true, email: (customer as { email?: string | null }).email ?? null };
+      } catch (error) {
+        const e = error as { code?: string; statusCode?: number };
+        if (e?.code === "resource_missing" || e?.statusCode === 404) return { exists: false, email: null };
+        throw error;
+      }
     },
     async cancelSubscription(id) {
       await stripe.subscriptions.cancel(id, { invoice_now: false, prorate: false });
@@ -152,7 +166,7 @@ Deno.serve(async (req) => {
     async loadSummary(userId) {
       const { data: profile, error } = await admin
         .from("profiles")
-        .select("membership_tier, deposit_balance, preferred_language")
+        .select("membership_tier, deposit_balance, preferred_language, custom_billing, sgt_user_id")
         .eq("user_id", userId)
         .maybeSingle();
       if (error) throw new Error("profile read failed");
@@ -188,6 +202,8 @@ Deno.serve(async (req) => {
         creditBalance: Math.max(0, Number(profile?.deposit_balance ?? 0)),
         prepaidHours,
         ownsCompany: (count ?? 0) > 0,
+        customBilling: profile?.custom_billing === true,
+        hasLeagueAccount: profile?.sgt_user_id != null,
         language: profile?.preferred_language === "zh" ? "zh" : "en",
       };
     },
@@ -209,6 +225,54 @@ Deno.serve(async (req) => {
     nowLocal: () => "",
 
     stripe: stripeKey ? stripePort(stripeKey) : null,
+
+    async listSavedStripeCustomerIds(userId) {
+      const ids = new Set<string>();
+      for (let from = 0; ; from += PAGE) {
+        const { data, error } = await admin
+          .from("membership_payments")
+          .select("stripe_customer_id")
+          .eq("user_id", userId)
+          .not("stripe_customer_id", "is", null)
+          .order("id")
+          .range(from, from + PAGE - 1);
+        if (error) throw new Error("payments read failed");
+        for (const row of data ?? []) if (row.stripe_customer_id) ids.add(row.stripe_customer_id as string);
+        if (!data || data.length < PAGE) return [...ids];
+      }
+    },
+
+    async countProfilesForStripeCustomer(customerId) {
+      const users = new Set<string>();
+      for (let from = 0; ; from += PAGE) {
+        const { data, error } = await admin
+          .from("membership_payments")
+          .select("user_id")
+          .eq("stripe_customer_id", customerId)
+          .order("id")
+          .range(from, from + PAGE - 1);
+        if (error) throw new Error("payments read failed");
+        for (const row of data ?? []) if (row.user_id) users.add(row.user_id as string);
+        if (!data || data.length < PAGE) return users.size;
+      }
+    },
+
+    async supportEmail() {
+      return (await getTenant()).support_email;
+    },
+
+    async sendAdminHelpNote(userId) {
+      const tenant = await getTenant();
+      if (!tenant.admin_alert_email) return;
+      await sendEmail(
+        tenant.admin_alert_email,
+        "A member's account deletion needs a hand",
+        "Account deletion needs a hand",
+        `<p>A member asked to delete their account, but their membership payments could not be confirmed, so nothing was changed and the account was not deleted.</p>
+         <p>User id: ${userId}</p>
+         <p>Please check their membership billing, end it if needed, and finish the deletion for them.</p>`,
+      );
+    },
 
     async setDefaultTier(userId) {
       const walkIn = defaultTier(await loadTiers(admin));

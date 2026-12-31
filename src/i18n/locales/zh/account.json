@@ -117,6 +117,7 @@
   "deleteAccountLoseCredit": "您将失去 ${{credit}} 余额。如需先咨询，请发邮件至 {{email}}。",
   "deleteAccountLoseHours": "您将失去 {{hours}} 小时预付时长。如需先咨询，请发邮件至 {{email}}。",
   "deleteAccountCompanyCloses": "您的企业账户将关闭，您的员工将无法再使用。",
+  "deleteAccountLeagueKept": "您的联赛成绩和 SGT 账户由 Simulator Golf Tour 保留，以往的排行榜上可能仍会显示您的球员名称。",
   "deleteAccountWhatWeDelete": "我们会删除您的个人资料、已保存的银行卡、提醒和练习数据。付款和预订记录会保留，但不再包含您的姓名。",
   "deleteAccountPrivacyLink": "隐私政策",
   "deleteAccountCantUndo": "此操作无法撤销。",

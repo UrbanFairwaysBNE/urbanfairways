@@ -31,6 +31,7 @@ interface Preview {
   credit_balance: number;
   prepaid_hours: number;
   owns_company_account: boolean;
+  has_league_account?: boolean;
 }
 
 type Answer = { data: any; code: string | null; message: string | null };
@@ -203,6 +204,7 @@ export function DeleteAccountCard() {
                 )}
                 {lossLine && <li>{lossLine}</li>}
                 {preview.owns_company_account && <li>{t("account:deleteAccountCompanyCloses")}</li>}
+                {preview.has_league_account && <li>{t("account:deleteAccountLeagueKept")}</li>}
                 <li>
                   {t("account:deleteAccountWhatWeDelete")}{" "}
                   <Link to="/privacy" className="underline text-foreground">
